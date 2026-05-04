@@ -1,0 +1,191 @@
+---
+title: "Lab 07 - Conveying the right message through visualisation"
+author: "Kryschelle Fakir"
+date: "5/04/2026"
+output: github_document
+---
+
+### Load packages and data
+
+```{r load}
+library(tidyverse)
+library(scales)
+library(lubridate)
+library(zoo)
+
+df <- read_csv("kansas_grouped_rolling_avg.csv")
+```
+
+### Exercise 1
+
+From the title, subtitle, and the axis labels, it looks like the data comes from the Kansas State Department of Health and Enviroment. However, the scales for the Mask and the No Mask sides are different, making the relationship appear larger than it (possibly) actually is. The dates are from mid-July to early August in 2020, around the extreme time points for Covid and when quarantine first started. The 'Per 100k population' suggests that only counties with 100k or more people were considered in the data but does not account for smaller counties. 
+
+From what I can understand from the article, it seems that the case data comes from USAFacts (as opposed to the state department of health) and an important difference between the mask mandated and non mask mandated counties were primarily due to urban versus rural environments. 
+
+### Exercise 2
+
+```{r}
+
+cases_raw <- read_csv(
+  "https://static.usafacts.org/public/data/covid-19/covid_confirmed_usafacts.csv",
+  show_col_types = FALSE
+)
+pop_raw <- read_csv(
+  "https://static.usafacts.org/public/data/covid-19/covid_county_population_usafacts.csv",
+  show_col_types = FALSE
+)
+
+kansas_cases <- cases_raw %>%
+  filter(State == "KS", countyFIPS != 0) %>%
+  pivot_longer(
+    cols = -c(countyFIPS, `County Name`, State, StateFIPS), 
+    names_to = "date",
+    values_to = "cumulative_cases"
+  ) %>%
+  mutate(date = ymd(date)) %>%
+  select(countyFIPS, `County Name`, date, cumulative_cases)
+
+kansas_pop <- pop_raw %>%
+  filter(State == "KS", countyFIPS != 0) %>%
+  select(countyFIPS, `County Name`, population)
+
+head(kansas_cases)
+head(kansas_pop)
+
+```
+
+## Exercise 3
+
+```{r}
+
+ks_subset <- kansas_cases %>%
+  filter(date >= "2020-07-05" & date <= "2020-08-03")
+
+ks_daily <- ks_subset %>%
+  group_by(countyFIPS) %>%
+  arrange(date) %>%
+  mutate(daily_new_cases = cumulative_cases - lag(cumulative_cases)) %>%
+  filter(!is.na(daily_new_cases)) %>%
+  ungroup()
+
+mandate <- c("Allen", "Atchison", "Bourbon", "Crawford", "Dickinson", 
+                  "Douglas", "Franklin", "Geary", "Gove", "Harvey", "Jewell", 
+                  "Johnson", "Mitchell", "Montgomery", "Morris", "Pratt", 
+                  "Reno", "Republic", "Saline", "Scott", "Sedgwick", 
+                  "Shawnee", "Stanton", "Wyandotte")
+
+ks_names_fixed <- ks_daily %>%
+  mutate(
+    clean_name = str_remove(`County Name`, " County"),
+    mandate = ifelse(clean_name %in% mandate, "Mask", "No Mask")
+  )
+
+kansas_final <- ks_names_fixed %>%
+  left_join(kansas_pop, by = "countyFIPS")
+
+head(kansas_final)
+
+```
+
+## Exercise 4
+
+```{r}
+
+kansas_groups <- kansas_final %>%
+  group_by(mandate, date) %>%
+  summarize(
+    total_new = sum(daily_new_cases),
+    total_pop = sum(population)
+  ) %>%
+  ungroup()
+
+kansas_rolling <- kansas_groups %>%
+  mutate(per_100k = total_new / total_pop * 100000) %>%
+  group_by(mandate) %>%
+  mutate(rolling_avg = zoo::rollmean(per_100k, k = 7, fill = NA, align = "right")) %>%
+  ungroup()
+
+kansas_final_plot <- kansas_rolling %>%
+  filter(date >= "2020-07-12") %>%
+  drop_na(rolling_avg) %>%
+  select(date, rolling_avg, mandate)
+
+glimpse(kansas_final_plot)
+
+ggplot(kansas_final_plot, aes(x = date, y = rolling_avg, color = mandate)) +
+  geom_line(linewidth = 1) +
+  scale_y_continuous(
+    name = "Mask", 
+    limits = c(15, 26), 
+    breaks = seq(15, 25, 2),
+    sec.axis = sec_axis(~ . - 11, name = "No Mask", breaks = seq(4, 14, 2))
+  ) +
+  labs(
+    title = "Kansas COVID-19 7-Day Rolling Average of Daily Cases/Per 100K Population",
+    subtitle = "Mask Counties Vs. No-Mask Mandate Counties",
+    caption = "Source: Kansas Department of Health and Environment",
+    x = NULL,
+    y = NULL
+  ) +
+  scale_color_manual(values = c("Mask" = "orange", "No Mask" = "blue")) +
+  theme_minimal() + 
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+
+```
+
+In this reconstruction section, I'm having a hard time getting the 'No Mask' line to show up. I'm not quite sure how to fix the issue, either. 
+
+## Exercise 5 
+
+```{r}
+
+ggplot(kansas_final_plot, aes(x = date, y = rolling_avg, color = mandate)) +
+  geom_line(linewidth = 1) +
+  expand_limits(y = 0) +
+    labs(
+    title = "7-Day Rolling Average of Daily COVID-19 Cases",
+    subtitle = "Comparing Counties with and without Mask Mandates on a Single Scale",
+    x = "Date",
+    y = "Daily New Cases per 100K Residents",
+    color = "Group",
+    caption = "Data Source: KDHE"
+  ) +
+  
+  scale_color_manual(values = c("Mask" = "orange", "No Mask" = "blue")) +
+  
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+```
+
+From the graph, it suggests that cases across a week rolling average were higher in Mask mandated counties compared to counties that did not have a mask mandate. 
+
+This suggests that there is something specific about mask wearing counties that leads to more cases. It is difficult to separate my understanding and experience but I truly think that this discrepancy is due to a third variable. Most notably, the characteristics of the area may be driving this difference. In areas where masks are mandated, the population may be more dense and the areas may be more urban. Comparatively, the areas with no mask mandates may be more rural with less dense populations. 
+
+## Exercise 6 
+
+The message here suggests that cases in mask mandated counties have more confirmed Covid cases across a week period per 100k  compared to counties without a mask mandate. The scales of the y-axes and the variables used contribute to this message. Additionally, showing the difference between counties on the map clearly demonstrate the difference and aid in this conclusion. 
+
+For my opposite visualization, I want to plot the cases for each day to show the upward trend in overall cases increasing over time. This is a suboptimal visualization simply because it's visually confusing, even though it technically shows the correct trend. The end goal is to suggest that cases increased the "most" in August, although the steady trend is most prevalent in the July dates. 
+
+```{r}
+
+ggplot(ks_subset, aes(x = date, y = cumulative_cases)) +
+  geom_line(linewidth = 1) +
+  expand_limits(y = 0) +
+    labs(
+    title = "Dates and Cases",
+    subtitle = "Why August is the Most Dangerous Month",
+    x = "Dates",
+    y = "Cases",
+    caption = "Data Source: KDHE"
+  ) 
+  
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+
+```
